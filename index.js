@@ -241,7 +241,7 @@ function buildServer(accounts, { onAuthFailure } = {}) {
             const slice = uids.slice(-limit).reverse();
             const results = [];
             for (const uid of slice) {
-              const msg = await client.fetchOne(uid, { envelope: true, uid: true });
+              const msg = await client.fetchOne(uid, { envelope: true, uid: true }, { uid: true });
               if (msg) {
                 results.push({
                   uid: msg.uid,
