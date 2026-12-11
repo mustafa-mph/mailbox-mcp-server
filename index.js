@@ -13,6 +13,7 @@ import { z } from "zod";
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer/index.js";
 
 // ---- Owner accounts (optional, used with the static MCP_AUTH_TOKEN) ----
 // OWNER_ACCOUNTS=work,personal  ->  reads WORK_IMAP_HOST, WORK_EMAIL_ADDRESS, ... and PERSONAL_IMAP_HOST, ...
@@ -323,18 +324,24 @@ function buildServer(accounts, { onAuthFailure } = {}) {
       try {
         const a = acc(account);
         const transporter = getTransporter(a);
-        const info = await transporter.sendMail({
-          from: a.address,
-          to,
-          cc,
-          bcc,
-          subject,
-          text,
-          html,
-          inReplyTo,
-          references: inReplyTo,
-        });
-        return textResult({ sent: true, messageId: info.messageId });
+        const mail = { from: a.address, to, cc, bcc, subject, text, html, inReplyTo, references: inReplyTo };
+        // Build the message once so the copy saved in Sent is exactly what was sent (Bcc kept only in the copy).
+        const node = new MailComposer(mail).compile();
+        node.keepBcc = true;
+        const raw = await node.build();
+        const info = await transporter.sendMail({ envelope: node.getEnvelope(), raw });
+        let savedToSent = false;
+        try {
+          await withImap(a, async (client) => {
+            const boxes = await client.list();
+            const sent = boxes.find((b) => b.specialUse === "\\Sent") || boxes.find((b) => /^(sent|sent items|sent messages)$/i.test(b.name));
+            await client.append(sent ? sent.path : "Sent", raw, ["\\Seen"]);
+          });
+          savedToSent = true;
+        } catch (e) {
+          console.error("[send_email] saving copy to Sent failed:", e?.message);
+        }
+        return textResult({ sent: true, messageId: info.messageId || node.messageId(), savedToSent });
       } catch (err) {
         return errorResult(err);
       }
